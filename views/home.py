@@ -12,13 +12,18 @@ from ui import auto_refresh, get_engine, header
 engine = get_engine()
 auto_refresh(60)
 
-header("Overview", "Live risk across the nine largest stablecoins",
-       f'<div class="note"><span class="live-dot"></span>Updated {datetime.now():%I:%M %p} · refreshes every minute</div>')
-
 with st.spinner("Assessing all stablecoins — the first load takes ~20 seconds while the sentiment model warms up…"):
     data = engine.assess_all()
     fg = engine.get_fear_greed()
     market = engine.get_stablecoin_market_caps()
+
+# Show when the figures were actually assessed (they may come from a saved snapshot).
+_stamps = [d.get("assessed_at") for d in data.values() if d.get("assessed_at")]
+_as_of = min(datetime.fromisoformat(t) for t in _stamps).astimezone() if _stamps else datetime.now().astimezone()
+_age_min = (datetime.now().astimezone() - _as_of).total_seconds() / 60
+_fresh_note = " · refreshing now" if _age_min > 10 else ""
+header("Overview", "Live risk across the nine largest stablecoins",
+       f'<div class="note"><span class="live-dot"></span>Updated {_as_of:%I:%M %p}{_fresh_note} · refreshes every minute</div>')
 
 risks = {t: d["risk"]["total"] for t, d in data.items()}
 
@@ -65,8 +70,13 @@ with k2:
                      "within 0.5% of $1", color=LEVEL_HEX["stable" if on_peg == len(data) else "elevated"]),
                 unsafe_allow_html=True)
 with k3:
-    st.markdown(card("Forecast watchlist", str(len(ml_watch)), ", ".join(ml_watch) or "no elevated 7-day forecasts",
-                     color=LEVEL_HEX["elevated" if ml_watch else "stable"]), unsafe_allow_html=True)
+    # Coins already off peg have no forecast (they are shown as 100% in the table), so count them here too.
+    watch_notes = ([f"{', '.join(off_peg)} off peg now"] if off_peg else []) + \
+                  ([f"{', '.join(ml_watch)} forecast to depeg"] if ml_watch else [])
+    st.markdown(card("Depeg watchlist", str(len(off_peg) + len(ml_watch)),
+                     " · ".join(watch_notes) or "no coins off peg or forecast to depeg in 7 days",
+                     color=LEVEL_HEX["critical" if off_peg else "elevated" if ml_watch else "stable"]),
+                unsafe_allow_html=True)
 with k4:
     if fg:
         fg_color = "#22c55e" if fg["value"] >= 55 else "#f59e0b" if fg["value"] >= 35 else "#ef4444"
