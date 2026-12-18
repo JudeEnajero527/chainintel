@@ -2,6 +2,7 @@ streamlit>=1.40.0
 streamlit-autorefresh>=1.0.1
 pandas>=2.0,<2.3
 numpy>=1.26,<2            # the saved model was pickled with NumPy 1.x
+pyarrow>=21,<26           # pyarrow 26+ requires NumPy 2; keep in step with the numpy pin
 requests>=2.31.0
 transformers>=4.40.0
 torch>=2.1.0
