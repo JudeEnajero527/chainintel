@@ -150,6 +150,7 @@ def summarize_reddit(posts: list[dict], source: str) -> dict:
 
 
 SNAPSHOT_MAX_AGE = 420        # seconds — the collector runs every 5 minutes
+STALE_SNAPSHOT_MAX_AGE = 12 * 3600   # an older snapshot is shown at once while a fresh one is computed
 
 
 def _jsonable(o):
@@ -176,6 +177,8 @@ class RiskEngine:
         self.sentiment_status = "Loads on first use"
         self._reddit_lock = threading.Lock()
         self._reddit_auth = None
+        self._refresh_lock = threading.Lock()
+        self._refreshing = False
 
         self.model, self.model_meta = None, {}
         if os.path.exists(MODEL_PATH) and os.path.exists(META_PATH):
@@ -507,6 +510,12 @@ class RiskEngine:
             snap = self.load_snapshot(max_age_seconds=SNAPSHOT_MAX_AGE)
             if snap and set(snap) == set(ASSETS):
                 return snap
+            # No recent snapshot: show the last one straight away and refresh it in the background,
+            # so a visitor never waits ~20 seconds for the first load.
+            stale = self.load_snapshot(max_age_seconds=STALE_SNAPSHOT_MAX_AGE)
+            if stale and set(stale) == set(ASSETS):
+                self._refresh_in_background()
+                return stale
         self.get_all_prices()
         self._llama_history()
         self._llama_supply()
@@ -517,6 +526,25 @@ class RiskEngine:
         if with_sentiment and all(r["price"] is not None for r in results.values()):
             self.save_snapshot(results)
         return results
+
+    def _refresh_in_background(self):
+        """Compute and save a fresh snapshot on a background thread (one at a time)."""
+        with self._refresh_lock:
+            if self._refreshing:
+                return
+            self._refreshing = True
+
+        def run():
+            try:
+                self.assess_all(fresh=True)
+                RiskEngine.assess_all.cache_clear()     # the next page refresh picks up the new snapshot
+            except Exception as e:
+                log.warning("Background refresh failed: %s", e)
+            finally:
+                with self._refresh_lock:
+                    self._refreshing = False
+
+        threading.Thread(target=run, daemon=True).start()
 
     # ── whales ─────────────────────────────────────────────────────────────────
     @ttl_cache(120)
